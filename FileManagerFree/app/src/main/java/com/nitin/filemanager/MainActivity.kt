@@ -1,128 +1,66 @@
 package com.nitin.filemanager
-import android.app.Activity
-import android.app.AlertDialog
-import android.content.Intent
+
+import android.app.*
+import android.content.*
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.os.Bundle
-import android.os.Build
-import android.os.Environment
+import android.os.*
 import android.provider.Settings
-import android.net.Uri
-import java.io.File
 import android.view.Gravity
 import android.view.View
 import android.widget.*
-import androidx.documentfile.provider.DocumentFile
+import java.io.*
+import java.util.zip.*
 
 class MainActivity : Activity() {
- private var rootFolder: DocumentFile?=null
- private var currentFolder: DocumentFile?=null
- private lateinit var content: LinearLayout
+ private lateinit var body: LinearLayout
+ private var current=Environment.getExternalStorageDirectory()
+ private val selected=linkedSetOf<File>()
+ private var clipboard=listOf<File>()
+ private var cut=false
+ private var hidden=false
+ private var sort=0
  private var query=""
- private var grid=true
- private val bg=Color.rgb(7,15,34)
- private val panel=Color.rgb(17,32,60)
- private val cyan=Color.rgb(57,213,238)
- private val white=Color.WHITE
- private val muted=Color.rgb(160,180,205)
+ private val prefs by lazy{getSharedPreferences("gfiles",0)}
+ private val trash get()=File(filesDir,"trash").apply{mkdirs()}
+ private val bg=Color.rgb(6,13,29); private val panel=Color.rgb(17,32,58); private val cyan=Color.rgb(67,213,239)
  private fun dp(v:Int)=(v*resources.displayMetrics.density).toInt()
- private fun shape(c:Int,s:Int=Color.TRANSPARENT)=GradientDrawable().apply{setColor(c);cornerRadius=dp(18).toFloat();if(s!=Color.TRANSPARENT)setStroke(dp(1),s)}
- private fun label(t:String,z:Float,c:Int=white,b:Boolean=false)=TextView(this).apply{text=t;textSize=z;setTextColor(c);if(b)setTypeface(null,Typeface.BOLD)}
- private fun btn(t:String,act:()->Unit)=label(t,14f,white,true).apply{gravity=Gravity.CENTER;setPadding(dp(13),dp(12),dp(13),dp(12));background=shape(panel,Color.rgb(40,72,112));setOnClickListener{act()}}
- override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);home()}
- private fun base(title:String,sub:String="File Manager"){
-  val root=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(12),dp(16),dp(12));background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(bg,Color.rgb(10,29,57),bg))}
-  val top=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
-  top.addView(label("▰",30f,cyan,true))
-  val names=LinearLayout(this).apply{orientation=1;setPadding(dp(10),0,0,0)}
-  names.addView(label(title,23f,white,true));names.addView(label(sub,11f,muted))
-  top.addView(names,LinearLayout.LayoutParams(0,-2,1f));top.addView(btn("⌕"){search()})
-  top.addView(btn("⋮"){drawer()},LinearLayout.LayoutParams(-2,-2).apply{leftMargin=dp(7)})
-  root.addView(top)
-  val scroll=ScrollView(this)
-  content=LinearLayout(this).apply{orientation=1;setPadding(0,dp(14),0,dp(22))}
-  scroll.addView(content);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));setContentView(root)
- }
- private fun spacer(h:Int){content.addView(View(this),LinearLayout.LayoutParams(1,dp(h)))}
- private fun section(t:String){content.addView(label(t,15f,cyan,true).apply{setPadding(dp(3),dp(18),0,dp(10))})}
- private fun tile(icon:String,title:String,detail:String,act:()->Unit)=LinearLayout(this).apply{
-  orientation=1;setPadding(dp(14),dp(14),dp(10),dp(14));background=shape(panel,Color.rgb(42,77,117));setOnClickListener{act()}
-  addView(label(icon,28f,cyan,true));addView(label(title,15f,white,true));addView(label(detail,10f,muted))
- }
- private fun home(){
-  base("G Files","Premium File Manager")
-  val hero=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(16),dp(16),dp(16));background=shape(Color.rgb(20,49,83),cyan)}
-  hero.addView(label("Nitin Chaudhary",23f,white,true));hero.addView(label("LOCAL STORAGE  •  FAST FILE ACCESS",10f,cyan,true))
-  val actions=LinearLayout(this).apply{gravity=Gravity.CENTER}
-  actions.addView(btn("Choose Storage"){pick()},LinearLayout.LayoutParams(0,-2,1f))
-  actions.addView(btn("Network"){network()},LinearLayout.LayoutParams(0,-2,1f).apply{leftMargin=dp(8)})
-  hero.addView(actions);content.addView(hero)
-  section("Storage")
-  val cards=LinearLayout(this).apply{orientation=0}
-  cards.addView(tile("📁","Main Storage","Browse files and folders"){if(rootFolder==null)pick() else browse(rootFolder!!)},LinearLayout.LayoutParams(0,-2,1f))
-  cards.addView(tile("⬇","Downloads","Download directory"){category("Download")},LinearLayout.LayoutParams(0,-2,1f).apply{leftMargin=dp(9)})
-  content.addView(cards)
-  section("Categories")
-  listOf(listOf("▧  Images","▶  Videos"),listOf("♫  Audio","▤  Documents"),listOf("♧  APKs","▣  Archives"),listOf("▦  Apps","♲  Recycle Bin")).forEach{r->
-   val line=LinearLayout(this).apply{orientation=0}
-   r.forEachIndexed{i,v->line.addView(btn(v){category(v.substringAfter("  "))},LinearLayout.LayoutParams(0,dp(60),1f).apply{if(i==1)leftMargin=dp(8)})}
-   content.addView(line);spacer(8)
-  }
-  section("File Tools")
-  listOf("◷   Recent files","☆   Bookmarks","◉   Storage analysis","◌   Hidden files").forEach{content.addView(btn(it){info("This module will be added after the core file operations are complete.")});spacer(7)}
-  content.addView(label("Choose a storage folder once. Android will remember the permission for future sessions.",11f,muted).apply{setPadding(dp(4),dp(12),dp(4),0)})
- }
- private fun pick(){
-  if(Build.VERSION.SDK_INT>=30 && !Environment.isExternalStorageManager()){
-   try { startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:"+packageName))) }
-   catch(_:Exception){ startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
-   Toast.makeText(this,"Allow access to manage all files, then return to G Files.",Toast.LENGTH_LONG).show()
-  } else {
-   rootFolder=DocumentFile.fromFile(Environment.getExternalStorageDirectory())
-   rootFolder?.let{browse(it)}
-  }
- }
- override fun onResume(){super.onResume();if(Build.VERSION.SDK_INT>=30 && Environment.isExternalStorageManager() && rootFolder==null){rootFolder=DocumentFile.fromFile(Environment.getExternalStorageDirectory());rootFolder?.let{browse(it)}}}
- @Deprecated("Legacy result API")
- override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(requestCode==41&&resultCode==RESULT_OK)data?.data?.let{u->contentResolver.takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION);rootFolder=DocumentFile.fromTreeUri(this,u);rootFolder?.let{browse(it)}}}
- private fun browse(dir:DocumentFile){
-  currentFolder=dir;base(dir.name?:"Storage","LOCAL  /  "+(dir.name?:"Root"))
-  val tools=LinearLayout(this).apply{orientation=0}
-  tools.addView(btn("‹ Home"){home()},LinearLayout.LayoutParams(0,-2,1f))
-  tools.addView(btn("+ Folder"){newFolder()},LinearLayout.LayoutParams(0,-2,1f).apply{leftMargin=dp(5)})
-  tools.addView(btn(if(grid)"List" else "Grid"){grid=!grid;browse(dir)},LinearLayout.LayoutParams(0,-2,1f).apply{leftMargin=dp(5)})
-  content.addView(tools);content.addView(label(dir.uri.path?:"",10f,muted).apply{setPadding(dp(4),dp(12),0,dp(12))})
-  val files=try{dir.listFiles().toList().sortedWith(compareBy<DocumentFile>{!it.isDirectory}.thenBy{it.name?.lowercase()?:""})}catch(_:Exception){emptyList()}
-  val shown=files.filter{(it.name?:"").contains(query,true)}
-  if(shown.isEmpty())content.addView(label("This folder is empty",14f,muted).apply{setPadding(dp(12),dp(25),0,0)})
-  shown.forEach{f->
-   val row=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(10),dp(8),dp(10));background=shape(panel);setOnClickListener{if(f.isDirectory)browse(f)else open(f)};setOnLongClickListener{menu(f);true}}
-   row.addView(label(if(f.isDirectory)"📁" else icon(f.name),25f))
-   val info=LinearLayout(this).apply{orientation=1;setPadding(dp(12),0,0,0)}
-   info.addView(label(f.name?:"Unnamed",14f,white,true));info.addView(label(if(f.isDirectory)"Folder" else size(f.length()),10f,muted))
-   row.addView(info,LinearLayout.LayoutParams(0,-2,1f));row.addView(btn("⋮"){menu(f)})
-   content.addView(row);spacer(6)
-  }
-  query=""
- }
- private fun icon(n:String?):String{val x=n?.lowercase()?:"";return when{listOf(".jpg",".png",".webp").any{x.endsWith(it)}->"▧";listOf(".mp4",".mkv").any{x.endsWith(it)}->"▶";listOf(".mp3",".wav").any{x.endsWith(it)}->"♫";listOf(".zip",".7z").any{x.endsWith(it)}->"▣";else->"▤"}}
- private fun size(n:Long)=when{n<1024->"$n B";n<1048576->"\${n/1024} KB";else->String.format("%.1f MB",n/1048576.0)}
- private fun newFolder(){val e=EditText(this).apply{hint="Folder name"};AlertDialog.Builder(this).setTitle("Create folder").setView(e).setNegativeButton("Cancel",null).setPositiveButton("Create"){_,_->val n=e.text.toString().trim();if(n.isNotEmpty())currentFolder?.createDirectory(n);currentFolder?.let{browse(it)}}.show()}
- private fun menu(f:DocumentFile){AlertDialog.Builder(this).setTitle(f.name).setItems(arrayOf("Open","Rename","Delete","Details")){_,i->when(i){0->if(f.isDirectory)browse(f)else open(f);1->rename(f);2->AlertDialog.Builder(this).setMessage("Delete "+f.name+"?").setNegativeButton("Cancel",null).setPositiveButton("Delete"){_,_->f.delete();currentFolder?.let{browse(it)}}.show();3->info("Name: "+f.name+"\nType: "+if(f.isDirectory)"Folder" else f.type+"\nSize: "+size(f.length()))}}.show()}
- private fun rename(f:DocumentFile){val e=EditText(this).apply{setText(f.name?:"")};AlertDialog.Builder(this).setTitle("Rename").setView(e).setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->f.renameTo(e.text.toString().trim());currentFolder?.let{browse(it)}}.show()}
- private fun open(f:DocumentFile){try{startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(f.uri,f.type?:"*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))}catch(_:Exception){Toast.makeText(this,"No compatible app found",Toast.LENGTH_SHORT).show()}}
- private fun search(){val e=EditText(this).apply{hint="Search current folder"};AlertDialog.Builder(this).setTitle("Search").setView(e).setNegativeButton("Cancel",null).setPositiveButton("Search"){_,_->query=e.text.toString();currentFolder?.let{browse(it)}?:pick()}.show()}
- private fun category(name:String){
-  val root=rootFolder;if(root==null){pick();return}
-  val folder=root.findFile(name);if(folder?.isDirectory==true){browse(folder);return}
-  val ext=when(name.lowercase()){"images"->listOf("jpg","jpeg","png","webp","gif");"videos"->listOf("mp4","mkv","mov","avi");"audio"->listOf("mp3","wav","m4a","flac");"documents"->listOf("pdf","doc","docx","txt");"apks"->listOf("apk");"archives","zip"->listOf("zip","7z","rar","tar");else->emptyList()}
-  val found=root.listFiles().filter{f->ext.any{f.name?.lowercase()?.endsWith("."+it)==true}}
-  base(name,"CATEGORY VIEW");found.forEach{f->content.addView(btn(icon(f.name)+"   "+f.name+"   •   "+size(f.length())){open(f)});spacer(6)}
-  if(found.isEmpty())content.addView(label("No matching items in the selected root folder.",13f,muted))
- }
- private fun drawer(){AlertDialog.Builder(this).setTitle("G Files • Menu").setItems(arrayOf("Home","Main Storage","Downloads","Recent files","Bookmarks","Storage analysis","Settings","Network storage")){_,i->when(i){0->home();1->if(rootFolder==null)pick()else browse(rootFolder!!);2->category("Download");3,4,5,6->info("This section is planned for the next feature module.");7->network()}}.show()}
- private fun network(){info("Network locations such as SMB, FTP, SFTP and WebDAV need a separate network module. This build currently handles local storage.")}
- private fun info(m:String){AlertDialog.Builder(this).setMessage(m).setPositiveButton("OK",null).show()}
+ private fun label(s:String,n:Float=14f,c:Int=Color.WHITE)=TextView(this).apply{text=s;textSize=n;setTextColor(c)}
+ private fun button(s:String,fn:()->Unit)=label(s,13f).apply{gravity=Gravity.CENTER;setPadding(dp(12),dp(12),dp(12),dp(12));background=GradientDrawable().apply{setColor(panel);cornerRadius=dp(15).toFloat();setStroke(dp(1),Color.rgb(45,83,119))};setOnClickListener{fn()};isFocusable=true}
+ override fun onCreate(b:Bundle?){super.onCreate(b);window.statusBarColor=bg;window.navigationBarColor=bg;home()}
+ private fun frame(title:String,sub:String){val root=LinearLayout(this).apply{orientation=1;setPadding(dp(15),dp(12),dp(15),dp(12));setBackgroundColor(bg)};val h=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL};val t=LinearLayout(this).apply{orientation=1};t.addView(label(title,23f));t.addView(label(sub,10f,cyan));h.addView(t,LinearLayout.LayoutParams(0,-2,1f));h.addView(button("⌕"){search()});h.addView(button("⋮"){menu()});root.addView(h);val sc=ScrollView(this);body=LinearLayout(this).apply{orientation=1;setPadding(0,dp(14),0,dp(20))};sc.addView(body);root.addView(sc,LinearLayout.LayoutParams(-1,0,1f));setContentView(root)}
+ private fun gap(){body.addView(View(this),LinearLayout.LayoutParams(1,dp(6)))}
+ private fun heading(s:String){body.addView(label(s,14f,cyan).apply{setPadding(dp(3),dp(15),0,dp(8))})}
+ private fun actions(vararg a:Pair<String,()->Unit>){val r=LinearLayout(this);a.forEachIndexed{i,p->r.addView(button(p.first,p.second),LinearLayout.LayoutParams(0,-2,1f).apply{if(i>0)leftMargin=dp(6)})};body.addView(r);gap()}
+ private fun home(){frame("G Files","PREMIUM FILE MANAGER");val hero=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(18),dp(16),dp(18));background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(Color.rgb(15,54,88),Color.rgb(20,34,66))).apply{cornerRadius=dp(20).toFloat();setStroke(dp(1),cyan)}};hero.addView(label("Your files. One place.",21f));hero.addView(label("LOCAL STORAGE • COPY • MOVE • ARCHIVE",10f,cyan));hero.addView(button("OPEN INTERNAL STORAGE"){openStorage()});body.addView(hero);heading("QUICK ACCESS");actions("Main Storage" to {openStorage()},"Downloads" to {browse(File(current,"Download"))});actions("Recent" to {recent()},"Bookmarks" to {bookmarks()});heading("CATEGORIES");actions("Images" to {category("jpg|jpeg|png|webp|gif")},"Videos" to {category("mp4|mkv|mov|avi")});actions("Audio" to {category("mp3|wav|m4a|flac")},"Documents" to {category("pdf|doc|docx|txt")});actions("APKs" to {category("apk")},"Archives" to {category("zip|7z|rar|tar")});heading("TOOLS");actions("Storage analysis" to {analysis()},"Recycle Bin" to {recycle()});actions(if(hidden)"Hide hidden" else "Show hidden" to {hidden=!hidden;home()},"Sort: "+arrayOf("Name","Date","Size")[sort] to {sort=(sort+1)%3;home()});body.addView(label("Android/data और Android/obb को Android स्वयं प्रतिबंधित करता है।",11f,Color.LTGRAY))}
+ private fun openStorage(){if(Build.VERSION.SDK_INT>=30&&!Environment.isExternalStorageManager()){try{startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,android.net.Uri.parse("package:"+packageName)))}catch(e:Exception){startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))};Toast.makeText(this,"G Files के लिए All files access चालू करें।",1).show()}else browse(Environment.getExternalStorageDirectory())}
+ override fun onResume(){super.onResume();if(::body.isInitialized&&Build.VERSION.SDK_INT>=30&&Environment.isExternalStorageManager()&&current==Environment.getExternalStorageDirectory())browse(current)}
+ private fun browse(dir:File){if(!dir.isDirectory){toast("Folder नहीं खुला");return};current=dir;selected.clear();frame(dir.name.ifBlank{"Internal Storage"},dir.absolutePath);actions("‹ Home" to {home()},"＋ Folder" to {newFolder()},"Paste ("+clipboard.size+")" to {paste()});actions("Select all" to {dir.listFiles()?.filter{hidden||!it.name.startsWith(".")}?.forEach{selected.add(it)};browse(dir)},"Sort: "+arrayOf("Name","Date","Size")[sort] to {sort=(sort+1)%3;browse(dir)});if(selected.isNotEmpty())actions("Copy" to {clipboard=selected.toList();cut=false;selected.clear();browse(dir)},"Cut" to {clipboard=selected.toList();cut=true;selected.clear();browse(dir)},"Delete" to {selected.toList().forEach{trashFile(it)};selected.clear();browse(dir)});val fs=dir.listFiles()?.filter{(hidden||!it.name.startsWith("."))&&it.name.contains(query,true)}?.toMutableList()?: mutableListOf();when(sort){0->fs.sortBy{it.name.lowercase()};1->fs.sortByDescending{it.lastModified()};2->fs.sortByDescending{it.length()}};query="";if(fs.isEmpty())body.addView(label("यह फ़ोल्डर खाली है",14f,Color.LTGRAY));fs.forEach{f->val r=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(9),dp(9),dp(6),dp(9));background=GradientDrawable().apply{setColor(panel);cornerRadius=dp(13).toFloat()}};val cb=CheckBox(this).apply{isChecked=selected.contains(f);setOnCheckedChangeListener{_,v->if(v)selected.add(f)else selected.remove(f)}};r.addView(cb);r.addView(label(if(f.isDirectory)"📁" else icon(f),22f));val info=LinearLayout(this).apply{orientation=1;setPadding(dp(9),0,0,0)};info.addView(label(f.name,14f));info.addView(label(if(f.isDirectory)"Folder" else size(f.length()),10f,Color.LTGRAY));r.addView(info,LinearLayout.LayoutParams(0,-2,1f));r.addView(button("⋮"){fileMenu(f)});r.setOnClickListener{if(f.isDirectory)browse(f)else openFile(f)};r.setOnLongClickListener{selected.add(f);browse(dir);true};body.addView(r);gap()}}
+ private fun icon(f:File)=when(f.extension.lowercase()){"jpg","jpeg","png","webp","gif"->"▧";"mp4","mkv","mov"->"▶";"mp3","wav","m4a"->"♫";"zip","7z","rar"->"▣";"apk"->"⬇";else->"▤"}
+ private fun size(n:Long)=if(n<1048576)"%.1f KB".format(n/1024.0) else "%.1f MB".format(n/1048576.0)
+ private fun newFolder(){val e=EditText(this);AlertDialog.Builder(this).setTitle("Create folder").setView(e).setNegativeButton("Cancel",null).setPositiveButton("Create"){_,_->if(e.text.isNotBlank())File(current,e.text.toString()).mkdirs();browse(current)}.show()}
+ private fun fileMenu(f:File){AlertDialog.Builder(this).setTitle(f.name).setItems(arrayOf("Open","Copy","Cut","Rename","Move to Recycle Bin","Delete permanently","Details","Bookmark")){_,i->when(i){0->if(f.isDirectory)browse(f)else openFile(f);1->{clipboard=listOf(f);cut=false;toast("Copied")};2->{clipboard=listOf(f);cut=true;toast("Cut")};3->rename(f);4->{trashFile(f);browse(current)};5->confirmDelete(f);6->info("Path: "+f.absolutePath+"\nSize: "+size(if(f.isFile)f.length() else folderSize(f)));7->bookmark(f)}}.show()}
+ private fun rename(f:File){val e=EditText(this).apply{setText(f.name)};AlertDialog.Builder(this).setTitle("Rename").setView(e).setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->val dst=File(f.parentFile,e.text.toString().trim());if(e.text.isNotBlank()&&!dst.exists())f.renameTo(dst);browse(current)}.show()}
+ private fun copyRec(a:File,b:File):Boolean=try{if(a.isDirectory){b.mkdirs();a.listFiles()?.forEach{copyRec(it,File(b,it.name))};true}else{a.inputStream().use{x->b.outputStream().use{x.copyTo(it)}};true}}catch(e:Exception){false}
+ private fun deleteRec(f:File):Boolean=if(f.isDirectory)(f.listFiles()?.all{deleteRec(it)}?:true)&&f.delete()else f.delete()
+ private fun paste(){var n=0;clipboard.forEach{f->val dst=File(current,f.name);if(!dst.exists()&&f.canonicalPath!=dst.canonicalPath&&copyRec(f,dst)){n++;if(cut)deleteRec(f)}};clipboard=emptyList();cut=false;toast("Pasted: "+n);browse(current)}
+ private fun trashFile(f:File){if(!f.renameTo(File(trash,System.currentTimeMillis().toString()+"_"+f.name)))toast("Recycle Bin में नहीं भेज सके")}
+ private fun confirmDelete(f:File){AlertDialog.Builder(this).setMessage("स्थायी रूप से हटाएँ?").setNegativeButton("Cancel",null).setPositiveButton("Delete"){_,_->deleteRec(f);browse(current)}.show()}
+ private fun recycle(){frame("Recycle Bin","TRASH");val fs=trash.listFiles()?: emptyArray();fs.forEach{f->actions(f.name to {AlertDialog.Builder(this).setItems(arrayOf("Restore","Delete permanently")){_,i->if(i==0){val name=f.name.substringAfter("_");f.renameTo(File(Environment.getExternalStorageDirectory(),name))}else deleteRec(f);recycle()}.show()})};if(fs.isEmpty())body.addView(label("Recycle Bin खाली है",13f))}
+ private fun search(){val e=EditText(this).apply{hint="नाम लिखें"};AlertDialog.Builder(this).setTitle("Search current folder").setView(e).setNegativeButton("Cancel",null).setPositiveButton("Search"){_,_->query=e.text.toString();browse(current)}.show()}
+ private fun category(ext:String){val endings=ext.split("|");val found=walk(Environment.getExternalStorageDirectory(),3).filter{it.isFile&&it.extension.lowercase() in endings}.take(250);frame("Categories","SEARCH RESULTS");found.forEach{f->actions(icon(f)+" "+f.name to {openFile(f)})};if(found.isEmpty())body.addView(label("कोई फ़ाइल नहीं मिली",13f))}
+ private fun walk(d:File,depth:Int):List<File>{if(depth<0)return emptyList();val out=mutableListOf<File>();try{d.listFiles()?.forEach{f->if(hidden||!f.name.startsWith(".")){out.add(f);if(f.isDirectory&&f.name!="Android")out.addAll(walk(f,depth-1))}}}catch(e:Exception){};return out}
+ private fun folderSize(f:File):Long=if(f.isFile)f.length()else f.listFiles()?.sumOf{folderSize(it)}?:0L
+ private fun analysis(){val fs=walk(Environment.getExternalStorageDirectory(),5);val bytes=fs.filter{it.isFile}.sumOf{it.length()};frame("Storage Analysis","INTERNAL STORAGE");body.addView(label("Files: "+fs.count{it.isFile}+"\nFolders: "+fs.count{it.isDirectory}+"\nScanned size: "+size(bytes),17f).apply{setPadding(dp(12),dp(20),0,0)})}
+ private fun bookmark(f:File){val s=prefs.getStringSet("bookmarks",emptySet())?.toMutableSet()?:mutableSetOf();s.add(f.absolutePath);prefs.edit().putStringSet("bookmarks",s).apply();toast("Bookmark saved")}
+ private fun bookmarks(){frame("Bookmarks","SAVED");(prefs.getStringSet("bookmarks",emptySet())?:emptySet()).map{File(it)}.filter{it.exists()}.forEach{f->actions(f.name to {if(f.isDirectory)browse(f)else openFile(f)})}}
+ private fun recent(){frame("Recent files","LAST OPENED");(prefs.getStringSet("recent",emptySet())?:emptySet()).map{File(it)}.filter{it.exists()}.forEach{f->actions(f.name to {openFile(f)})}}
+ private fun zipSelected(){val fs=selected.toList();if(fs.isEmpty()){toast("पहले files select करें");return};try{val out=File(current,"Archive_"+System.currentTimeMillis()+".zip");ZipOutputStream(out.outputStream().buffered()).use{z->fs.forEach{zip(z,it,it.name)}};selected.clear();toast("ZIP बनाया गया");browse(current)}catch(e:Exception){toast("ZIP error")}}
+ private fun zip(z:ZipOutputStream,f:File,path:String){if(f.isDirectory)f.listFiles()?.forEach{zip(z,it,path+"/"+it.name)}else{z.putNextEntry(ZipEntry(path));f.inputStream().use{it.copyTo(z)};z.closeEntry()}}
+ private fun extract(f:File){try{ZipInputStream(f.inputStream().buffered()).use{z->while(true){val e=z.nextEntry?:break;val out=File(current,e.name).canonicalFile;if(!out.path.startsWith(current.canonicalPath+File.separator))throw IOException("Unsafe path");if(e.isDirectory)out.mkdirs()else{out.parentFile?.mkdirs();out.outputStream().use{z.copyTo(it)}}}};toast("Extracted");browse(current)}catch(e:Exception){toast("Extract नहीं हुआ")}}
+ private fun openFile(f:File){if(f.extension.equals("zip",true)){AlertDialog.Builder(this).setItems(arrayOf("Open","Extract here")){_,i->if(i==1)extract(f)else launch(f)}.show()}else launch(f)}
+ private fun launch(f:File){try{val u=androidx.core.content.FileProvider.getUriForFile(this,packageName+".provider",f);startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u,contentResolver.getType(u)?: "*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));val s=prefs.getStringSet("recent",emptySet())?.toMutableSet()?:mutableSetOf();s.add(f.absolutePath);prefs.edit().putStringSet("recent",s).apply()}catch(e:Exception){toast("फ़ाइल नहीं खुली")}}
+ private fun menu(){AlertDialog.Builder(this).setTitle("G Files").setItems(arrayOf("Home","Internal Storage","Create ZIP from selected","Recent","Bookmarks","Storage Analysis","Recycle Bin","Toggle hidden files")){_,i->when(i){0->home();1->openStorage();2->zipSelected();3->recent();4->bookmarks();5->analysis();6->recycle();7->{hidden=!hidden;browse(current)}}}.show()}
+ private fun toast(s:String){Toast.makeText(this,s,Toast.LENGTH_SHORT).show()}
+ private fun info(s:String){AlertDialog.Builder(this).setMessage(s).setPositiveButton("OK",null).show()}
 }
