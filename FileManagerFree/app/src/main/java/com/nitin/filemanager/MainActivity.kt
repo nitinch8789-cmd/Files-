@@ -6,6 +6,11 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+import android.net.Uri
+import java.io.File
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -69,7 +74,17 @@ class MainActivity : Activity() {
   listOf("◷   Recent files","☆   Bookmarks","◉   Storage analysis","◌   Hidden files").forEach{content.addView(btn(it){info("This module will be added after the core file operations are complete.")});spacer(7)}
   content.addView(label("Choose a storage folder once. Android will remember the permission for future sessions.",11f,muted).apply{setPadding(dp(4),dp(12),dp(4),0)})
  }
- private fun pick(){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),41)}
+ private fun pick(){
+  if(Build.VERSION.SDK_INT>=30 && !Environment.isExternalStorageManager()){
+   try { startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:"+packageName))) }
+   catch(_:Exception){ startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+   Toast.makeText(this,"Allow access to manage all files, then return to G Files.",Toast.LENGTH_LONG).show()
+  } else {
+   rootFolder=DocumentFile.fromFile(Environment.getExternalStorageDirectory())
+   rootFolder?.let{browse(it)}
+  }
+ }
+ override fun onResume(){super.onResume();if(Build.VERSION.SDK_INT>=30 && Environment.isExternalStorageManager() && rootFolder==null){rootFolder=DocumentFile.fromFile(Environment.getExternalStorageDirectory());rootFolder?.let{browse(it)}}}
  @Deprecated("Legacy result API")
  override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(requestCode==41&&resultCode==RESULT_OK)data?.data?.let{u->contentResolver.takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION);rootFolder=DocumentFile.fromTreeUri(this,u);rootFolder?.let{browse(it)}}}
  private fun browse(dir:DocumentFile){
